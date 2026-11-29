@@ -51,17 +51,19 @@ at_run() {
 		exec 3<>"$port" 2>/dev/null || exit 1
 		stty -F "$port" 115200 cs8 -cstopb -parenb -echo raw 2>/dev/null
 		drain=0
-		while [ "$drain" -lt 32 ] && IFS= read -r -t 0 _junk <&3; do
+		while [ "$drain" -lt 128 ] && IFS= read -r -t 0 _junk <&3; do
 			drain=$((drain + 1))
 		done
 		unset _junk
 
 		printf '%s\r' "$cmd" >&3 2>/dev/null || exit 1
 		i=0
-		while [ "$i" -lt "$loops" ]; do
+		n=0
+		while [ "$i" -lt "$loops" ] && [ "$n" -lt 64 ]; do
 			if IFS= read -r -t 1 line <&3; then
 				line=${line%"$CR"}
 				printf '%s\n' "$line"
+				n=$((n + 1))
 				case "$line" in
 				OK|ERROR|"+CME ERROR:"*|"+CMS ERROR:"*) break ;;
 				esac
@@ -186,6 +188,7 @@ cpesel_provision() {
 			mv -f "$tmpf" "$CPESEL_RECORD" 2>/dev/null
 		[ -f "$tmpf" ] && rm -f "$tmpf" 2>/dev/null
 		[ -s "$CPESEL_RECORD" ] && log "卡位表已从原厂 p1 抄录到 $CPESEL_RECORD（max=$max）"
+		: > "$STATEDIR/fresh_flash" 2>/dev/null
 	fi
 
 	if [ -n "$mnt" ]; then
@@ -439,7 +442,7 @@ modem_carrier() {
 }
 
 modem_dial() {
-	local at="$1" tries="${2:-2}" apn i n=1 resp
+	local at="$1" tries="${2:-3}" regwait="${3:-60}" apn i n=1 resp reg
 
 	[ "$(modem_carrier)" = "1" ] && return 0
 
@@ -447,6 +450,16 @@ modem_dial() {
 		at=$(cached_at 2>/dev/null) || return 1
 	fi
 	[ -n "$at" ] || return 1
+
+	if [ "$regwait" -gt 0 ] 2>/dev/null; then
+		reg=$(sim_wait_reg "$regwait")
+		case "$reg" in
+		READY)     ;;
+		rejected)  log "网络注册被拒（+CEREG/+CGREG=3），仍尝试拨号" ;;
+		nosupport) log "模组不支持注册状态查询，跳过等待直接拨号" ;;
+		*)         log "等注册超时（${regwait} s 未见 1/5），仍尝试拨号" ;;
+		esac
+	fi
 
 	apn=$(modem_apn)
 	while [ "$n" -le "$tries" ]; do
@@ -741,7 +754,9 @@ cmd_daemon() {
 			refresh_status_light
 		elif [ $((n % 2)) -eq 0 ]; then
 			refresh_status
-			modem_dial
+			if [ "$reconciled" = "1" ]; then
+				modem_dial "" 3 30
+			fi
 			sim_auto_maybe
 		else
 			refresh_status_light
@@ -771,14 +786,14 @@ cmd_reconnect() {
 	uci commit network
 	ifdown wwan 2>/dev/null
 	sleep 1
-	modem_dial >/dev/null 2>&1
+	modem_dial "" 3 30 >/dev/null 2>&1
 	ifup wwan 2>/dev/null
 	rm -f "$STATUS"
 	echo '{"ok":true}'
 }
 
 sim_reconcile() {
-	local force="${1:-0}" at cfg want wgpio gpio cur pin
+	local force="${1:-0}" at cfg want wgpio gpio cur pin i mismatch need_hw
 
 	at=$(cached_at 2>/dev/null) || return 1
 	[ -n "$at" ] || return 1
@@ -788,20 +803,46 @@ sim_reconcile() {
 	wgpio=$(sim_gpio_level "$cfg")
 	gpio=$(sim_get_gpio 2>/dev/null)
 
-	cur=$(sim_get_usim "$at" 2>/dev/null)
-	pin=$(at_run "$at" "AT+CPIN?" 4 | tr -d '\r' | sed -n 's/^+CPIN: *//p' | head -1)
+	pin=$(sim_wait_sim 60)
+	if [ -z "$pin" ]; then
+		log "调平：模组 60 s 内没应答 AT+CPIN?，先不复位，稍后重试"
+		return 1
+	fi
 
-	if [ "$force" = "1" ] || [ "$gpio" != "$wgpio" ] || \
-	   [ "$cur" != "$want" ] || [ "$pin" != "READY" ]; then
-		log "调平：force=$force gpio=$gpio/$wgpio usim=${cur:-?}/$want pin=${pin:-无应答}"
-		sim_set_gpio "$wgpio"
-		at_run "$at" "AT^SCICHG=$(sim_scichg "$cfg")" 4 >/dev/null
-		sim_hvsst "$at"
-		sim_reset_radio "$at"
-		modem_dial "$at"
-		rm -f "$STATUS"
+	cur=$(sim_get_usim "$at" 2>/dev/null)
+	i=0
+	while [ -z "$cur" ] && [ "$i" -lt 3 ]; do
+		sleep 5
+		cur=$(sim_get_usim "$at" 2>/dev/null)
+		i=$((i + 1))
+	done
+
+	mismatch=0
+	[ "$gpio" != "$wgpio" ] && mismatch=1
+	[ -n "$cur" ] && [ "$cur" != "$want" ] && mismatch=1
+	[ "$pin" != "READY" ] && mismatch=1
+
+	need_hw=0
+	[ "$mismatch" = "1" ] && need_hw=1
+	[ -f "$STATEDIR/fresh_flash" ] && need_hw=1
+
+	if [ "$need_hw" = "1" ]; then
+		log "调平：mismatch=$mismatch fresh=$([ -f "$STATEDIR/fresh_flash" ] && echo 是 || echo 否) gpio=$gpio/$wgpio usim=${cur:-未知}/$want pin=${pin:-无应答} → 走完整换卡序列"
+		sim_apply_slot "$cfg"
+		[ -n "$at" ] && [ -c "$at" ] && echo "$at" > "$STATEDIR/at" 2>/dev/null
+		pin=$(sim_wait_sim 60)
+		modem_dial "$at" 2 120
+		rm -f "$STATUS" "$STATEDIR/fresh_flash"
 	else
-		log "调平：已是卡位 $cfg，无需动作"
+		log "调平：卡位 $cfg 已就位（force=$force 但引脚/卡号/CPIN 全匹配），先不动射频直接拨号"
+		if ! modem_dial "$at" 2 90; then
+			log "直接拨不通 → 走完整换卡序列（gpio→SCICHG→HVSST→复位）再拨"
+			sim_apply_slot "$cfg"
+			[ -n "$at" ] && [ -c "$at" ] && echo "$at" > "$STATEDIR/at" 2>/dev/null
+			pin=$(sim_wait_sim 60)
+			modem_dial "$at" 2 120
+		fi
+		rm -f "$STATUS"
 	fi
 	: > "$STATEDIR/sim_applied"
 	return 0
@@ -897,11 +938,47 @@ sim_wait_sim() {
 	return 1
 }
 
+sim_reg_stat() {
+	awk -F, '{ s = (NF >= 2) ? $2 : $1; gsub(/[^0-9]/, "", s); if (s != "") print s }'
+}
+
+sim_wait_reg() {
+	local limit="${1:-240}" i=0 at r st
+
+	while [ "$i" -lt "$limit" ]; do
+		at=$(cached_at 2>/dev/null)
+		if [ -n "$at" ]; then
+			r=$(at_run "$at" "AT+CEREG?" 4 | tr -d '\r')
+			st=$(printf '%s\n' "$r" | sed -n 's/^+CEREG: *//p' | sim_reg_stat | tail -1)
+			if [ -z "$st" ]; then
+				r=$(at_run "$at" "AT+CGREG?" 4 | tr -d '\r')
+				st=$(printf '%s\n' "$r" | sed -n 's/^+CGREG: *//p' | sim_reg_stat | tail -1)
+				[ -n "$st" ] || { echo nosupport; return 0; }
+			fi
+			case "$st" in
+			1|5) echo READY; return 0 ;;
+			3)   echo rejected; return 0 ;;
+			esac
+		fi
+		sleep 5
+		i=$((i + 5))
+	done
+	echo timeout
+	return 1
+}
+
 net_probe() {
-	local i=0 netif
+	local i=0 netif wait="${1:-0}"
 	netif=$(cat "$STATEDIR/iface" 2>/dev/null)
 	[ -n "$netif" ] || netif=$(find_netif 2>/dev/null)
 	[ -n "$netif" ] || return 1
+
+	while [ "$wait" -gt 0 ]; do
+		ip -4 -o addr show dev "$netif" 2>/dev/null | grep -q 'inet ' && \
+			ip -4 route show default 2>/dev/null | grep -q . && break
+		sleep 3
+		wait=$((wait - 3))
+	done
 
 	ip -4 -o addr show dev "$netif" 2>/dev/null | grep -q 'inet ' || return 1
 	ip -4 route show default 2>/dev/null | grep -q . || return 1
@@ -936,7 +1013,7 @@ sim_verify() {
 	at=$(cached_at 2>/dev/null)
 	[ -n "$at" ] && iccid=$(at_run "$at" "AT^ICCID?" 4 | tr -d '\r' \
 		| sed -n 's/.*\^ICCID: *//p' | head -1)
-	modem_dial "$at" 3
+	modem_dial "$at" 3 180
 	rm -f "$STATUS" "$STATEDIR/at"
 	sim_result_write ok "卡位 $want · $(sim_slot_name "$want") 已就绪" "${iccid:-}" 0 0 "$want"
 	return 0
@@ -1037,7 +1114,7 @@ cmd_simdo() {
 		| sed -n 's/.*\^ICCID: *//p' | head -1)
 
 	if [ "$pin" = "READY" ]; then
-		modem_dial "$at" 3
+		modem_dial "$at" 3 90
 		sim_result_write ok \
 			"已切到卡位 $slot · $(sim_slot_name "$slot")（手动模式，不自动回滚）" \
 			"${iccid:-}" 0 0 "$slot"
@@ -1051,7 +1128,7 @@ cmd_simdo() {
 }
 
 cmd_simauto() {
-	local prev rounds max r s pin hit=0 at
+	local prev rounds max r s pin hit=0 at skip
 
 	sim_bank_load
 	max="$SIM_MAX"
@@ -1085,13 +1162,25 @@ cmd_simauto() {
 				"" "$r" "$rounds" "$s"
 			log "轮询 第 $r 轮 卡位 $s（$(sim_slot_name "$s")）"
 
-			sim_apply_slot "$s" || { sleep 3; continue; }
+			skip=0
+			if [ "$r" = "1" ] && [ "$s" = "$prev" ] && \
+				[ "$(sim_gpio_level "$s")" = "$(sim_get_gpio 2>/dev/null)" ]; then
+				if [ "$(sim_wait_reg 15)" = "READY" ]; then
+					skip=1
+				fi
+			fi
+			if [ "$skip" = "1" ]; then
+				log "卡位 $s 就是轮询前的卡位（引脚已对、已注册），跳过射频复位"
+				rm -f "$STATUS"
+			else
+				sim_apply_slot "$s" || { sleep 3; continue; }
+			fi
 
 			pin=$(sim_wait_sim 60)
 			if [ "$pin" = "READY" ]; then
 				at=$(cached_at 2>/dev/null)
-				modem_dial "$at" 3
-				if net_probe; then
+				modem_dial "$at" 3 90
+				if net_probe 30; then
 					uci set c2000-modem.sim.slot="$s"
 					uci commit c2000-modem
 					rm -f "$STATUS" "$STATEDIR/at"
@@ -1116,7 +1205,7 @@ cmd_simauto() {
 		uci set c2000-modem.sim.slot="$prev"
 		uci commit c2000-modem
 		if [ "$(sim_wait_sim 60)" = "READY" ]; then
-			modem_dial "$(cached_at 2>/dev/null)" 3
+			modem_dial "$(cached_at 2>/dev/null)" 3 90
 		fi
 		rm -f "$STATUS" "$STATEDIR/at"
 		sim_result_write fail \
@@ -1161,7 +1250,7 @@ sim_auto_maybe() {
 	case "$up" in ''|*[!0-9]*) up=0 ;; esac
 	[ "$up" -ge 120 ] || return 0
 
-	net_probe && return 0
+	net_probe 30 && return 0
 
 	local last now cd
 	cd=$(sim_cooldown_cfg)

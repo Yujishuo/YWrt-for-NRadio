@@ -422,8 +422,15 @@ return baseclass.extend({
 			return x;
 		}
 		function named(re) { return up.filter(function(i) { return re.test(i.interface); })[0]; }
-		/* An AP may retain an up, unmanaged WAN port without any routes. */
-		var pick = named(/^wan$/) || named(/^wan6$/) || named(/wan/i) || up[0];
+		/* An AP may retain an up, unmanaged WAN port without any routes.
+		   Never the LAN: on a router that has not dialled yet (no SIM, or
+		   still booting) nothing carries a default route, so up[0] was
+		   br-lan - the clients own traffic behind a gigabit PHY - and the
+		   uplink card read "21.7 kbit/s - 1 Gbit/s link" on a box with no
+		   internet at all. Without a WAN-ish interface there is no uplink,
+		   and the card falls back to Down / no route. */
+		var pick = named(/^wan$/) || named(/^wan6$/) || named(/wan/i) ||
+			up.filter(function(i) { return !/^(lan|loopback|lo|br-lan)([.\d:_-]|$)/i.test(i.interface); })[0];
 		return pick ? this.line(pick, devs, wirelessNames, via) : null;
 	},
 

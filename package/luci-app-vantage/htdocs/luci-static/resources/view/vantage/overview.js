@@ -2527,7 +2527,13 @@ return view.extend({
 
 		txt(h.apKicker, m.wired ? _('This device') : _('This access point'));
 		txt(h.apTitle, d.model);
-		txt(h.apAddr, up && up.ipv4[0] ? up.ipv4[0].split('/')[0] : fmt.DASH);
+		/* this device own address, not the uplink one: on a box that has
+		   dialled, up.ipv4 holds the WAN address (10.x), which is not the
+		   one you reach it at; with no uplink at all there is none, and the
+		   node read a bare dash. The LAN is an ordinary network either way. */
+		var own = (m.networks || []).filter(function(n) { return n.up && n.ipv4; });
+		own = own.filter(function(n) { return /lan/i.test(n.name); })[0] || own[0];
+		txt(h.apAddr, own ? own.ipv4.split('/')[0] : fmt.DASH);
 		txt(h.apUp, d.uptime != null ? _('up %s').format(fmt.duration(d.uptime)) : '');
 		h.upActive = !!(upR && upR.rx + upR.tx > 50e3);
 		h.upRate = upR ? upR.rx + upR.tx : 0;
