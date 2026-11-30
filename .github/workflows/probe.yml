@@ -1,0 +1,68 @@
+name: probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gettext \
+            gcc-multilib g++-multilib libncurses-dev libssl-dev \
+            python3-setuptools rsync unzip zlib1g-dev file wget \
+            subversion time squashfs-tools patch bc openssl
+
+      - name: Feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Probe
+        run: |
+          set +e
+          cp defconfig/c2000-ultra.config .config
+          make defconfig > /tmp/defconfig.log 2>&1
+          echo "defconfig rc=$?"
+          echo
+          echo "=== package source"
+          ls -la package/luci-app-c2000-modem/
+          echo "-- Makefile --"
+          cat -A package/luci-app-c2000-modem/Makefile | sed -n '1,12p'
+          echo
+          echo "=== .config selections"
+          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING FROM .config"
+          echo "y-count: $(grep -c '=y$' .config)  total: $(wc -l < .config)"
+          echo
+          echo "=== registration"
+          echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
+          echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
+          echo
+          echo "=== scan dump for this package"
+          find logs -path '*luci-app-c2000-modem*' 2>/dev/null | head -5
+          for f in $(find logs -path '*luci-app-c2000-modem*dump.txt' 2>/dev/null | head -1); do
+            echo "-- $f --"
+            tail -30 "$f"
+          done
+          echo
+          echo "=== direct dump"
+          make -C package/luci-app-c2000-modem DUMP=1 -r 2>&1 | tail -40
+          echo
+          echo "=== defconfig log tail"
+          tail -30 /tmp/defconfig.log
+          exit 0
