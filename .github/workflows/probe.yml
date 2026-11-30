@@ -37,32 +37,57 @@ jobs:
         run: |
           set +e
           cp defconfig/c2000-ultra.config .config
-          make defconfig > /tmp/defconfig.log 2>&1
-          echo "defconfig rc=$?"
+
+          echo "=== pass 1"
+          make defconfig > /tmp/dc1.log 2>&1
+          echo "rc=$?"
+          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+          echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
+          echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
+          echo "y-count: $(grep -c '=y$' .config)"
+
+          echo
+          echo "=== pass 2"
+          make defconfig > /tmp/dc2.log 2>&1
+          echo "rc=$?"
+          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+          echo "y-count: $(grep -c '=y$' .config)"
+
+          echo
+          echo "=== pass 3"
+          make defconfig > /tmp/dc3.log 2>&1
+          echo "rc=$?"
+          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+          echo "y-count: $(grep -c '=y$' .config)"
+
           echo
           echo "=== package source"
           ls -la package/luci-app-c2000-modem/
-          echo "-- Makefile --"
-          cat -A package/luci-app-c2000-modem/Makefile | sed -n '1,12p'
+          cat -A package/luci-app-c2000-modem/Makefile
+
           echo
-          echo "=== .config selections"
-          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING FROM .config"
-          echo "y-count: $(grep -c '=y$' .config)  total: $(wc -l < .config)"
+          echo "=== scan dump (top level DUMP=1)"
+          TOPDIR="$PWD" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
+
           echo
-          echo "=== registration"
-          echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
-          echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
+          echo "=== scan dump (with INCLUDE_DIR)"
+          TOPDIR="$PWD" INCLUDE_DIR="$PWD/include" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
+
           echo
-          echo "=== scan dump for this package"
-          find logs -path '*luci-app-c2000-modem*' 2>/dev/null | head -5
-          for f in $(find logs -path '*luci-app-c2000-modem*dump.txt' 2>/dev/null | head -1); do
-            echo "-- $f --"
-            tail -30 "$f"
-          done
+          echo "=== logs tree"
+          find logs -maxdepth 3 -type d 2>/dev/null | head -20
+          find logs -name 'dump.txt' 2>/dev/null | grep -i c2000 | head -5
+
           echo
-          echo "=== direct dump"
-          make -C package/luci-app-c2000-modem DUMP=1 -r 2>&1 | tail -40
+          echo "=== grep packageinfo entry"
+          grep -A12 "^Package: luci-app-c2000-modem$" tmp/.packageinfo 2>/dev/null | head -14
+
           echo
-          echo "=== defconfig log tail"
-          tail -30 /tmp/defconfig.log
+          echo "=== build the package directly"
+          make package/luci-app-c2000-modem/compile V=s 2>&1 | tail -40
+          echo "compile rc=${PIPESTATUS[0]}"
+
+          echo
+          echo "=== defconfig pass1 log tail"
+          tail -20 /tmp/dc1.log
           exit 0
