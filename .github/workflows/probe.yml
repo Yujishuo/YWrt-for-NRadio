@@ -12,7 +12,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
@@ -45,43 +45,43 @@ jobs:
             grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
             echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
             echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
-            echo "y-count: $(grep -c '=y$' .config)"
+            echo "packagedeps hits: $(grep -c 'luci-app-c2000-modem' tmp/.packagedeps 2>/dev/null)"
+            echo "y-count: $(grep -c '=y$' .config)  total: $(wc -l < .config)"
 
             echo
             echo "=== pass 2"
             make defconfig > /tmp/dc2.log 2>&1
             echo "rc=$?"
             grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
-            echo "y-count: $(grep -c '=y$' .config)"
-
-            echo
-            echo "=== pass 3"
-            make defconfig > /tmp/dc3.log 2>&1
-            echo "rc=$?"
-            grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
-            echo "y-count: $(grep -c '=y$' .config)"
+            echo "y-count: $(grep -c '=y$' .config)  total: $(wc -l < .config)"
 
             echo
             echo "=== package source"
             ls -la package/luci-app-c2000-modem/
             cat -A package/luci-app-c2000-modem/Makefile
+            echo "-- feeds symlink clash? --"
+            ls -la package/feeds/luci 2>/dev/null | grep -i c2000
 
             echo
-            echo "=== scan dump"
-            TOPDIR="$PWD" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
+            echo "=== scan dump (plain)"
+            TOPDIR="$PWD" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -30
+            echo
+            echo "=== scan dump (with INCLUDE_DIR)"
+            TOPDIR="$PWD" INCLUDE_DIR="$PWD/include" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -30
+            echo
+            echo "=== scan dump (verbose parse)"
+            TOPDIR="$PWD" make -r --debug=b DUMP=1 -C package/luci-app-c2000-modem 2>&1 | tail -30
 
             echo
             echo "=== packageinfo entry"
             grep -A12 "^Package: luci-app-c2000-modem$" tmp/.packageinfo 2>/dev/null | head -14
+            echo "-- any hit at all --"
+            grep -n "luci-app-c2000" tmp/.packageinfo 2>/dev/null | head -6
 
             echo
-            echo "=== build the package directly"
-            make package/luci-app-c2000-modem/compile V=s 2>&1 | tail -40
-            echo "compile rc=${PIPESTATUS[0]}"
-
-            echo
-            echo "=== artifacts"
-            ls -l bin/packages/*/*/luci-app-c2000* staging_dir/packages/*/luci-app-c2000* 2>&1 | head
+            echo "=== logs tree"
+            find logs -maxdepth 3 -type d 2>/dev/null | head -20
+            find logs -name 'dump.txt' 2>/dev/null | head -10
 
             echo
             echo "=== defconfig pass1 tail"
