@@ -56,6 +56,10 @@ jobs:
             echo "y-count: $(grep -c '=y$' .config)  total: $(wc -l < .config)"
 
             echo
+            echo "=== scan marker"
+            echo "marker hits: $(grep -c 'call BuildPackage' package/luci-app-c2000-modem/Makefile)"
+
+            echo
             echo "=== package source"
             ls -la package/luci-app-c2000-modem/
             cat -A package/luci-app-c2000-modem/Makefile
