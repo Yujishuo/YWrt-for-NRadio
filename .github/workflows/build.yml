@@ -156,8 +156,29 @@ jobs:
             ls -l bin/packages/*/base/base-files* 2>&1
             ls -l staging_dir/target-*/stamp/ 2>&1 | grep -i base-files
             ls -l build_dir/target-*/base-files/ 2>&1 | head -20
+            echo
+            echo "## runner environment"
+            nproc
+            free -m
+            df -h . /tmp 2>/dev/null
+            echo "-- PATH entries --"
+            printf '%s\n' "$PATH" | tr ':' '\n' | nl -ba
+            echo "-- kernel messages --"
+            ( sudo dmesg 2>/dev/null || dmesg 2>/dev/null ) | tail -n 40
+            echo
+            echo "## retry 4: target/install V=s"
+            make target/install V=s 2>&1 | tail -n 150
+            echo "target_install rc=${PIPESTATUS[0]}"
+            echo
+            echo "## retry 5: image install V=s"
+            make -C target/linux/mediatek/image install V=s 2>&1 | tail -n 150
+            echo "image_install rc=${PIPESTATUS[0]}"
+            echo
+            echo "## packages missing from bin/packages"
+            ls bin/packages/*/base/ 2>&1 | head -5
+            ls bin/packages/*/packages/ 2>&1 | head -5
           } > "$BASE/diag.log" 2>&1
-          tail -n 150 "$BASE/diag.log"
+          tail -n 220 "$BASE/diag.log"
           exit 0
 
       - name: Summary
@@ -192,7 +213,7 @@ jobs:
             echo "sha: $GITHUB_SHA"
             echo
             echo "## error-like lines"
-            grep -nE "Error [0-9]|ERROR:|No space left|error:|Hash mismatch|No such file|failed to build|cannot" \
+            grep -nE "Error [0-9]|ERROR:|No space left|error:|Hash mismatch|No such file|failed to build|cannot|insecure|Killed|Out of memory|Segmentation" \
               "$BASE/build.log" 2>/dev/null | tail -n 200
             echo
             echo "## context before the first failure"

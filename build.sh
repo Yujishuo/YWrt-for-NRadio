@@ -34,6 +34,13 @@ cfg() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" .config 2>/dev/null | 
 
 [ -d package/feeds ] || echo "!! package/feeds is missing - run ./scripts/feeds update -a && ./scripts/feeds install -a" >&2
 
+OLD_PATH="$PATH"
+PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '[[:space:]]' | paste -sd: -)"
+export PATH
+if [ "$PATH" != "$OLD_PATH" ]; then
+	echo "notice: dropped PATH entries containing whitespace (find -execdir rejects them)"
+fi
+
 make defconfig
 
 BOARD=$(cfg CONFIG_TARGET_BOARD)
@@ -51,7 +58,13 @@ echo "  jobs      : $(nproc)"
 
 echo
 echo "############ build, first pass $(date '+%F %T') ############"
-make -j"$(nproc)"
+if ! make -j"$(nproc)"; then
+	echo
+	echo "############ first pass failed, re-running with V=s to expose the real error ############"
+	make -j"$(nproc)" V=s 2>&1 | tail -n 400 || true
+	echo "############ end of verbose re-run ############"
+	exit 1
+fi
 
 echo
 echo "############ build, second pass $(date '+%F %T') ############"
