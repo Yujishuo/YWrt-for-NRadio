@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   probe:
@@ -36,58 +36,70 @@ jobs:
       - name: Probe
         run: |
           set +e
-          cp defconfig/c2000-ultra.config .config
+          {
+            cp defconfig/c2000-ultra.config .config
 
-          echo "=== pass 1"
-          make defconfig > /tmp/dc1.log 2>&1
-          echo "rc=$?"
-          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
-          echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
-          echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
-          echo "y-count: $(grep -c '=y$' .config)"
+            echo "=== pass 1"
+            make defconfig > /tmp/dc1.log 2>&1
+            echo "rc=$?"
+            grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+            echo "packageinfo hits: $(grep -c 'luci-app-c2000-modem' tmp/.packageinfo 2>/dev/null)"
+            echo "config-package.in hits: $(grep -c 'PACKAGE_luci-app-c2000-modem' tmp/.config-package.in 2>/dev/null)"
+            echo "y-count: $(grep -c '=y$' .config)"
 
-          echo
-          echo "=== pass 2"
-          make defconfig > /tmp/dc2.log 2>&1
-          echo "rc=$?"
-          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
-          echo "y-count: $(grep -c '=y$' .config)"
+            echo
+            echo "=== pass 2"
+            make defconfig > /tmp/dc2.log 2>&1
+            echo "rc=$?"
+            grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+            echo "y-count: $(grep -c '=y$' .config)"
 
-          echo
-          echo "=== pass 3"
-          make defconfig > /tmp/dc3.log 2>&1
-          echo "rc=$?"
-          grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
-          echo "y-count: $(grep -c '=y$' .config)"
+            echo
+            echo "=== pass 3"
+            make defconfig > /tmp/dc3.log 2>&1
+            echo "rc=$?"
+            grep -E "PACKAGE_(luci-app-c2000-modem|c2000-modem)=" .config || echo "MISSING"
+            echo "y-count: $(grep -c '=y$' .config)"
 
-          echo
-          echo "=== package source"
-          ls -la package/luci-app-c2000-modem/
-          cat -A package/luci-app-c2000-modem/Makefile
+            echo
+            echo "=== package source"
+            ls -la package/luci-app-c2000-modem/
+            cat -A package/luci-app-c2000-modem/Makefile
 
-          echo
-          echo "=== scan dump (top level DUMP=1)"
-          TOPDIR="$PWD" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
+            echo
+            echo "=== scan dump"
+            TOPDIR="$PWD" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
 
-          echo
-          echo "=== scan dump (with INCLUDE_DIR)"
-          TOPDIR="$PWD" INCLUDE_DIR="$PWD/include" make -r DUMP=1 -C package/luci-app-c2000-modem 2>&1 | head -40
+            echo
+            echo "=== packageinfo entry"
+            grep -A12 "^Package: luci-app-c2000-modem$" tmp/.packageinfo 2>/dev/null | head -14
 
-          echo
-          echo "=== logs tree"
-          find logs -maxdepth 3 -type d 2>/dev/null | head -20
-          find logs -name 'dump.txt' 2>/dev/null | grep -i c2000 | head -5
+            echo
+            echo "=== build the package directly"
+            make package/luci-app-c2000-modem/compile V=s 2>&1 | tail -40
+            echo "compile rc=${PIPESTATUS[0]}"
 
-          echo
-          echo "=== grep packageinfo entry"
-          grep -A12 "^Package: luci-app-c2000-modem$" tmp/.packageinfo 2>/dev/null | head -14
+            echo
+            echo "=== artifacts"
+            ls -l bin/packages/*/*/luci-app-c2000* staging_dir/packages/*/luci-app-c2000* 2>&1 | head
 
-          echo
-          echo "=== build the package directly"
-          make package/luci-app-c2000-modem/compile V=s 2>&1 | tail -40
-          echo "compile rc=${PIPESTATUS[0]}"
+            echo
+            echo "=== defconfig pass1 tail"
+            tail -20 /tmp/dc1.log
+          } > probe.txt 2>&1
+          cat probe.txt
+          exit 0
 
-          echo
-          echo "=== defconfig pass1 log tail"
-          tail -20 /tmp/dc1.log
+      - name: Publish probe output
+        if: always()
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/probe" && cd "$RUNNER_TEMP/probe"
+          git init -q -b probe-log
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          cp "$GITHUB_WORKSPACE/probe.txt" probe.txt 2>/dev/null || echo "(no probe.txt)" > probe.txt
+          git add probe.txt
+          git commit -q -m "probe $GITHUB_RUN_ID"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" probe-log
           exit 0
