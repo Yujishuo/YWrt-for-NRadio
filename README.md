@@ -14,7 +14,7 @@ OpenWrt-based firmware for the **NRadio C2000** series of routers, built on
 |---|---|---|---|---|
 | **C2000 Ultra** | MediaTek MT7987A | MT7992, Wi-Fi 7 | TD Tech MT5700 | **v1.1.2** |
 | **C2000 pro+** | MediaTek MT7981B | AX3000, WiFi6 | MeiG SRM810 | **v1.1.2** |
-| **C2000 Max** | MediaTek MT7987A | MT7993, Wi-Fi 7 | TD Tech MT5700 | experimental, build from source |
+| **C2000 Max** | MediaTek MT7987B | MT7993, Wi-Fi 7 | TD Tech MT5700 | experimental, build from source |
 | C2000 / C2000 pro / C2000 plus | — | — | — | not supported yet |
 
 > The six C2000 variants are **different boards**, not regional SKUs of one design.
