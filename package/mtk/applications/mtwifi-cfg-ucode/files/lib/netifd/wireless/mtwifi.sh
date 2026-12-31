@@ -685,6 +685,42 @@ function update_radio_phy(dev) {
     return phy;
 }
 
+/**
+ * YWRT (Pro+ mt_wifi only): create the missing per-band netdevs.
+ *
+ * mt_wifi registers only one probe-time main netdev (rai0). The remaining
+ * netdevs (including the 2.4G main netdev ra0) are created inside the first
+ * mt_wifi_open(), which runs when an existing main netdev is brought up.
+ * With 5G disabled at boot nothing brings rai0 up, so the 2.4G setup failed
+ * with PHY_NOT_FOUND because ra0 did not exist yet. Cycle the existing main
+ * netdev once (the down closes the unused radio again) so the driver creates
+ * all netdevs, then wait for the requested one to appear.
+ */
+function prime_mtwifi_netdevs(cur_dev, all_devs) {
+    for (let devname, sib in all_devs) {
+        if (!sib.main_ifname || sib.main_ifname == cur_dev.main_ifname)
+            continue;
+        if (sib.INDEX != cur_dev.INDEX || sib.mainidx != cur_dev.mainidx)
+            continue;
+        if (!fs.access(`/sys/class/net/${sib.main_ifname}`))
+            continue;
+
+        log.notice(`[Setup] Prime mtwifi netdevs via ${sib.main_ifname}`);
+        system(`ifconfig ${sib.main_ifname} up`);
+        system(`ifconfig ${sib.main_ifname} down`);
+
+        for (let i = 0; i < 30; i++) {
+            if (driver.phy_from_ifname(cur_dev.main_ifname))
+                return true;
+            sleep(100);
+        }
+
+        return false;
+    }
+
+    return false;
+}
+
 function handle_setup(data) {
     let l1 = l1parser.open();
     let all_devs = l1.getall();
@@ -726,6 +762,9 @@ function handle_setup(data) {
         l1.close();
         return;
     }
+
+    if (!phy && is_proplus_board() && prime_mtwifi_netdevs(cur_dev, all_devs))
+        phy = update_radio_phy(cur_dev);
 
     if (!phy) {
         netifd.setup_failed("PHY_NOT_FOUND");

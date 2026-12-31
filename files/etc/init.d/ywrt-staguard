@@ -124,6 +124,7 @@ ywrt_guard_sync() {
 }
 
 guard() {
+	exec 1000>&-
 	ywrt_sta_cache=""
 
 	while :; do
