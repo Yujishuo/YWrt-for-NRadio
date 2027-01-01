@@ -155,8 +155,13 @@ return view.extend({
 		var doFlash = function() {
 			if (state.flashStarted)
 				return;
-			state.flashStarted = true;
 			var mode = state.keep ? 'keep' : 'clean';
+			if (!window.confirm('固件已下载并通过校验，确认现在刷写并重启设备吗？（第 2 步：刷写）\n\n升级方式：' +
+				(state.keep ? '保留配置' : '清空配置') + '\n刷写过程中请勿断电，设备将自动重启。')) {
+				state.started = false;
+				return;
+			}
+			state.flashStarted = true;
 			callFlash(mode).then(function(r) {
 				if (r && r.ok === false) {
 					state.flashStarted = false;
@@ -164,6 +169,7 @@ return view.extend({
 						'无法开始升级：' + msgOf(r)));
 				}
 			}).catch(function() {
+				/* 设备重启时连接会断开，属正常 */
 			});
 		};
 
@@ -175,8 +181,8 @@ return view.extend({
 			var modeTxt = state.keep
 				? '保留配置（Wi-Fi / 网络 / 密码等保留）'
 				: '清空配置（Wi-Fi / 网络 / 密码等恢复默认）';
-			if (!window.confirm('确认升级到 ' + state.check.version + ' ？\n\n升级方式：' + modeTxt +
-				'\n\n设备将自动下载、校验并刷写固件，完成后自动重启。'))
+			if (!window.confirm('确认升级到 ' + state.check.version + ' ？（第 1 步：下载并校验）\n\n升级方式：' + modeTxt +
+				'\n\n点击「确定」后设备将下载并校验固件；校验通过后还会再次确认，确认后才会刷写并重启。'))
 				return;
 			state.started = true;
 			state.flashStarted = false;

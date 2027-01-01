@@ -4,6 +4,18 @@
 'require ui';
 'require uci';
 
+/*
+ * 系统 → 重启
+ *
+ * 这是 LuCI 自带 view/system/reboot.js 的替换版，只多做两件事：
+ *   1. 显示当前跑的是哪个系统、下次会从哪个系统启动
+ *   2. 提供「切到 YWrt（SD）/ 切到原厂系统（NOR）」按钮
+ *
+ * 原版行为（重载 uci 未保存变更、perform reboot）完全保留，未做任何改动。
+ *
+ * 切换只写 u-boot 环境变量 boot_from_sd，不动任何分区内容。
+ */
+
 var callReboot = rpc.declare({
 	object: 'system',
 	method: 'reboot',
@@ -84,6 +96,8 @@ return view.extend({
 			'click': ui.createHandlerFn(this, 'handleReboot')
 		}, _('Perform reboot')));
 
+		/* ---------------- 启动系统切换 ---------------- */
+
 		body.appendChild(E('hr'));
 		body.appendChild(E('h2', {}, _('启动系统切换')));
 		body.appendChild(E('p', {},
@@ -131,6 +145,26 @@ return view.extend({
 	},
 
 	handleReboot: function() {
+		var view = this;
+
+		return ui.showModal(_('确认重启'), [
+			E('p', {}, _('确定要重启设备吗？')),
+			E('p', { 'class': 'alert-message warning' },
+				_('重启约需 1 分钟，期间网络和无线会短暂中断，未保存的配置修改将丢失。')),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('取消')),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-action important',
+					'click': ui.createHandlerFn(view, 'doReboot')
+				}, _('确认重启'))
+			])
+		]);
+	},
+
+	doReboot: function() {
+		ui.hideModal();
+
 		return callReboot().then(function(res) {
 			if (res != 0) {
 				L.ui.addNotification(null, E('p',
@@ -162,7 +196,29 @@ return view.extend({
 		]);
 	},
 
-	doSwitch: function(target, doReboot) {
+	confirmSwitchNor: function(target, doReboot) {
+		ui.hideModal();
+
+		return ui.showModal(_('再次确认：重启到原厂系统'), [
+			E('p', {}, _('确定把下次启动目标改为「%s」并立即重启吗？').format(systemLabel(target))),
+			E('p', { 'class': 'alert-message warning' },
+				_('设备将重启进入原厂系统，YWrt 管理页面将无法访问；') + ' ' +
+				_('启动目标已被改为原厂系统，如需回到 YWrt 需重新切换启动目标。')),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('取消')),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-reset important',
+					'click': ui.createHandlerFn(this, 'doSwitch', target, doReboot, true)
+				}, _('确认重启到原厂系统'))
+			])
+		]);
+	},
+
+	doSwitch: function(target, doReboot, confirmed) {
+		if (target === 'nor' && doReboot && !confirmed)
+			return this.confirmSwitchNor(target, doReboot);
+
 		ui.hideModal();
 
 		return callBootSwitch(target).then(function(res) {
