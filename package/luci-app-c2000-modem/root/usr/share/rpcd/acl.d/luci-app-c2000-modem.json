@@ -3,13 +3,38 @@
 		"description": "Grant access to the C2000 Ultra 5G modem helpers",
 		"read": {
 			"ubus": {
-				"c2000-modem": [ "status", "siminfo", "smsinfo", "smslist" ]
-			}
+				"c2000-modem": [
+					"status",
+					"siminfo",
+					"smsinfo",
+					"smslist",
+					"smsfwdinfo"
+				]
+			},
+			"uci": [
+				"c2000-modem"
+			]
 		},
 		"write": {
 			"ubus": {
-				"c2000-modem": [ "at", "reconnect", "switch", "simswitch", "simauto", "simsetmode", "smsread", "smssend", "smsdel", "smsswitch" ]
-			}
+				"c2000-modem": [
+					"at",
+					"reconnect",
+					"switch",
+					"simswitch",
+					"simauto",
+					"simsetmode",
+					"smsread",
+					"smssend",
+					"smsdel",
+					"smsswitch",
+					"smsfwdswitch",
+					"smsfwdtest"
+				]
+			},
+			"uci": [
+				"c2000-modem"
+			]
 		}
 	}
 }

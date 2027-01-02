@@ -815,7 +815,7 @@ cmd_simswitch() {
 }
 
 cmd_simdo() {
-	local prev="$1" slot="$2" mode="${3:-manual}" pin at iccid
+	local prev="$1" slot="$2" mode="${3:-manual}" pin at iccid rc
 
 	if [ -z "$(usb_ids)" ] || [ -z "$(cached_at 2>/dev/null)" ]; then
 		sim_result_write fail "模组未就绪（USB 或 AT 口不可用），未执行切换" "" 0 0 "$prev"
@@ -831,7 +831,9 @@ cmd_simdo() {
 
 	if [ "$mode" = "auto" ]; then
 		sim_verify "$prev" "$slot"
-		return $?
+		rc=$?
+		cmd_smssync >/dev/null 2>&1
+		return $rc
 	fi
 
 	pin=$(sim_wait_sim 80)
@@ -856,6 +858,7 @@ cmd_simdo() {
 			"${iccid:-}" 0 0 "$slot"
 	fi
 	rm -f "$ATENV"
+	cmd_smssync >/dev/null 2>&1
 	return 0
 }
 
@@ -1120,6 +1123,121 @@ sms_set_enabled() {
 	uci -q commit c2000-modem 2>/dev/null
 }
 
+sms_iccid_now() {
+	local at raw icc
+
+	at=$(sms_port) || return 1
+	raw=$(at_run "$at" "AT+ICCID" 2 2>/dev/null | tr -d "\r")
+	icc=$(printf "%s\n" "$raw" | sed -n "s/^[+^]*ICCID:[[:space:]]*//p" | tr -d " " | head -n 1)
+	[ -n "$icc" ] || icc=$(printf "%s\n" "$raw" | grep -E "^[0-9]{18,22}$" | head -n 1)
+	case "$icc" in ""|*[!0-9]*) return 1 ;; esac
+	printf "%s" "$icc"
+}
+
+sms_bind_get() {
+	uci -q get "c2000-modem.$1.iccid" 2>/dev/null | tr -cd "0-9"
+}
+
+sms_bind_set() {
+	if [ -n "$2" ]; then
+		uci -q set "c2000-modem.$1.iccid=$2" 2>/dev/null
+	else
+		uci -q delete "c2000-modem.$1.iccid" 2>/dev/null
+	fi
+	uci -q commit c2000-modem 2>/dev/null
+}
+
+sms_fwd_enabled() {
+	local v
+
+	v=$(uci -q get c2000-modem.sms_fwd.enable 2>/dev/null)
+	case "$v" in 1|on|true|yes|enabled) echo 1 ;; *) echo 0 ;; esac
+}
+
+cmd_smsfwdswitch() {
+	local v="$1" icc=""
+
+	case "$1" in
+	1|on|true|yes|enable|enabled) v=1 ;;
+	0|off|false|no|disable|disabled) v=0 ;;
+	*) printf '{"ok":false,"msg":"参数只能是 0（关）或 1（开）"}\n'; return 1 ;;
+	esac
+	if [ "$v" = "1" ]; then
+		icc=$(sms_iccid_now 2>/dev/null)
+	fi
+	uci -q set c2000-modem.sms_fwd.enable="$v"
+	if [ -n "$icc" ]; then
+		uci -q set c2000-modem.sms_fwd.iccid="$icc"
+	else
+		uci -q delete c2000-modem.sms_fwd.iccid
+	fi
+	uci -q commit c2000-modem
+	printf '{"ok":true,"enable":%s,"iccid":"%s"}\n' "$v" "$icc"
+}
+
+cmd_smssync() {
+	local icc sms_mem fwd_mem sms_en fwd_en sms_new fwd_new changed=0 apply=0 off=0
+
+	if sim_auto_running; then
+		printf '{"ok":true,"skipped":true,"msg":"切卡轮询进行中，跳过"}\n'
+		return 0
+	fi
+	case "$(cat "$SIMRES" 2>/dev/null)" in
+	*"\"state\":\"running\""*)
+		printf '{"ok":true,"skipped":true,"msg":"切卡进行中，跳过"}\n'
+		return 0
+		;;
+	esac
+
+	sms_mem=$(sms_bind_get sms)
+	fwd_mem=$(sms_bind_get sms_fwd)
+	sms_en=$(sms_enabled)
+	fwd_en=$(sms_fwd_enabled)
+	if [ -z "$sms_mem" ] && [ -z "$fwd_mem" ] && [ "$sms_en" != "1" ] && [ "$fwd_en" != "1" ]; then
+		printf '{"ok":true,"skipped":true,"msg":"未绑定 ICCID，且短信与转发均为关闭"}\n'
+		return 0
+	fi
+
+	icc=$(sms_iccid_now 2>/dev/null)
+	if [ -z "$icc" ]; then
+		printf '{"ok":false,"msg":"未识别到 SIM 卡 ICCID（模组未就绪或无卡），保持当前状态"}\n'
+		return 1
+	fi
+
+	sms_new=$sms_en
+	fwd_new=$fwd_en
+	if [ -z "$sms_mem" ]; then
+		if [ "$sms_en" = "1" ]; then sms_new=1; sms_mem=$icc; changed=1; fi
+	elif [ "$sms_mem" = "$icc" ]; then
+		if [ "$sms_en" != "1" ]; then sms_new=1; changed=1; apply=1; fi
+	else
+		if [ "$sms_en" = "1" ]; then sms_new=0; changed=1; off=1; fi
+	fi
+	if [ -z "$fwd_mem" ]; then
+		if [ "$fwd_en" = "1" ]; then fwd_new=1; fwd_mem=$icc; changed=1; fi
+	elif [ "$fwd_mem" = "$icc" ]; then
+		if [ "$fwd_en" != "1" ]; then fwd_new=1; changed=1; fi
+	else
+		if [ "$fwd_en" = "1" ]; then fwd_new=0; changed=1; fi
+	fi
+
+	if [ "$changed" = "1" ]; then
+		uci -q set c2000-modem.sms.enable="$sms_new"
+		uci -q set c2000-modem.sms_fwd.enable="$fwd_new"
+		if [ -n "$sms_mem" ]; then uci -q set c2000-modem.sms.iccid="$sms_mem"; else uci -q delete c2000-modem.sms.iccid; fi
+		if [ -n "$fwd_mem" ]; then uci -q set c2000-modem.sms_fwd.iccid="$fwd_mem"; else uci -q delete c2000-modem.sms_fwd.iccid; fi
+		uci -q commit c2000-modem
+		if [ "$apply" = "1" ]; then
+			sms_apply_ims 1 || log "smssync: 自动开启短信后下发模组配置失败"
+		elif [ "$off" = "1" ]; then
+			sms_apply_ims 0 || log "smssync: 自动关闭短信后下发模组配置失败"
+		fi
+		log "smssync: iccid=$icc sms=$sms_new fwd=$fwd_new"
+	fi
+	printf '{"ok":true,"iccid":"%s","sms":%s,"sms_fwd":%s,"changed":%s}\n' \
+		"$icc" "$sms_new" "$fwd_new" "$([ "$changed" = 1 ] && echo true || echo false)"
+}
+
 sms_ims_state() {
 	local at out cav=0 cir=0 v
 
@@ -1153,7 +1271,7 @@ cmd_smsinfo() {
 
 	en=$(sms_enabled)
 	at=$(sms_port) || {
-		printf '{"ok":true,"supported":true,"modem":false,"enabled":%s,"cavims":0,"ims":0,"msg":"未检测到 5G 模组（AT 口不可用）"}\n' "$en"
+		printf '{"ok":true,"supported":true,"modem":false,"enabled":%s,"cavims":0,"ims":0,"bound_iccid":"%s","msg":"未检测到 5G 模组（AT 口不可用）"}\n' "$en" "$(sms_bind_get sms)"
 		return 0
 	}
 	out=$(at_run "$at" "AT+CPMS?" 2)
@@ -1166,7 +1284,7 @@ cmd_smsinfo() {
 		cav=${st% *}
 		cir=${st#* }
 	fi
-	printf '{"ok":true,"supported":true,"modem":true,"port":"%s","storage":"ME","used":%s,"total":%s,"enabled":%s,"cavims":%s,"ims":%s}\n' "$at" "$used" "$total" "$en" "$cav" "$cir"
+	printf '{"ok":true,"supported":true,"modem":true,"port":"%s","storage":"ME","used":%s,"total":%s,"enabled":%s,"cavims":%s,"ims":%s,"bound_iccid":"%s"}\n' "$at" "$used" "$total" "$en" "$cav" "$cir" "$(sms_bind_get sms)"
 }
 
 cmd_smslist() {
@@ -1211,7 +1329,7 @@ cmd_smsdel() {
 }
 
 cmd_smsswitch() {
-	local v="$1" slot stype prev out at
+	local v="$1" slot stype prev prev_icc icc out at
 
 	case "$1" in
 	1|on|true|yes|enable|enabled) v=1 ;;
@@ -1228,13 +1346,22 @@ cmd_smsswitch() {
 		fi
 	fi
 	prev=$(sms_enabled)
+	prev_icc=$(sms_bind_get sms)
+	icc=""
+	[ "$v" = "1" ] && icc=$(sms_iccid_now 2>/dev/null)
 	sms_set_enabled "$v"
+	if [ "$v" = "1" ]; then
+		sms_bind_set sms "$icc"
+	else
+		sms_bind_set sms ""
+	fi
 	if sms_apply_ims "$v"; then
 		out=$(sms_ims_state)
-		printf '{"ok":true,"enable":%s,"cavims":%s,"ims":%s}\n' "$v" "${out% *}" "${out#* }"
+		printf '{"ok":true,"enable":%s,"cavims":%s,"ims":%s,"iccid":"%s"}\n' "$v" "${out% *}" "${out#* }" "$icc"
 		return 0
 	fi
 	sms_set_enabled "$prev"
+	sms_bind_set sms "$prev_icc"
 	if [ "$v" = "1" ]; then
 		printf '{"ok":false,"enable":%s,"msg":"模组未确认已开启短信功能（请检查 5G 模组后重试）"}\n' "$prev"
 	else
@@ -1266,11 +1393,13 @@ smsread)   shift; cmd_smsread "$@" ;;
 smssend)   shift; cmd_smssend "$@" ;;
 smsdel)    shift; cmd_smsdel "$@" ;;
 smsswitch) shift; cmd_smsswitch "$@" ;;
+smssync)   cmd_smssync ;;
+smsfwdswitch) shift; cmd_smsfwdswitch "$@" ;;
 ensure)    exit 0 ;;
 switch)
 	printf '{"ok":false,"msg":"仅 Ultra 支持"}\n' ;;
 *)
-	echo "usage: $0 {status|at <cmd>|reconnect|siminfo|simswitch <1|2|3> [auto|manual]|simauto|simstop|simsetmode <0|1>|simprobe|simreset|smsinfo|smslist|smsread <idx>|smssend <num> <text>|smsdel <idx...>|smsswitch <0|1>}" >&2
+	echo "usage: $0 {status|at <cmd>|reconnect|siminfo|simswitch <1|2|3> [auto|manual]|simauto|simstop|simsetmode <0|1>|simprobe|simreset|smsinfo|smslist|smsread <idx>|smssend <num> <text>|smsdel <idx...>|smsswitch <0|1>|smssync|smsfwdswitch <0|1>}" >&2
 	exit 1
 	;;
 esac

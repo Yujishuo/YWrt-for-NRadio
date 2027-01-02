@@ -5,6 +5,15 @@ if ! uci -q get c2000-modem.sms >/dev/null 2>&1; then
 	uci -q set c2000-modem.sms.enable='0'
 	uci -q commit c2000-modem
 fi
+if ! uci -q get c2000-modem.sms_fwd >/dev/null 2>&1; then
+	uci -q set c2000-modem.sms_fwd=sms_fwd
+	uci -q set c2000-modem.sms_fwd.enable='0'
+	uci -q set c2000-modem.sms_fwd.channel='wecom'
+	uci -q set c2000-modem.sms_fwd.title=''
+	uci -q set c2000-modem.sms_fwd.template='发件人：{sender}\n时间：{time}\n内容：{text}'
+	uci -q set c2000-modem.sms_fwd.interval='20'
+	uci -q commit c2000-modem
+fi
 if ! ywrt_is_ultra && ! ywrt_is_max; then
 	rm -f /etc/fw_env.config
 	rm -f /usr/share/nftables.d/chain-pre/forward_lan/30-c2000-modem.nft

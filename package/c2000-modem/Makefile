@@ -1,8 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=c2000-modem
-PKG_VERSION:=1.3.0
-PKG_RELEASE:=1
+PKG_VERSION:=1.4.1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -24,6 +24,8 @@ define Package/c2000-modem/description
    proplus - MEIG SRM810 (NU313-LGA): AT queries on USB interface 1.2/1.5
              only (never the 1.4 DIAG port), SIM slot GPIO state, slot switch
  Both expose the same rpcd object "c2000-modem" for luci-app-c2000-modem.
+ Also ships c2000-smsfwd, a polling Webhook forwarder for incoming SMS
+ (configured in luci-app-c2000-modem -> 短信转发).
  Also ships /etc/fw_env.config for the Ultra boot-medium switch (removed on
  other boards by the uci-defaults script).
 endef
@@ -50,6 +52,7 @@ define Package/c2000-modem/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/c2000-at $(1)/usr/bin/c2000-at
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/c2000-sms $(1)/usr/bin/c2000-sms
+	$(INSTALL_BIN) ./files/usr/bin/c2000-smsfwd $(1)/usr/bin/c2000-smsfwd
 
 	$(INSTALL_DIR) $(1)/usr/libexec/c2000-modem
 	$(INSTALL_BIN) ./files/usr/libexec/c2000-modem/ultra $(1)/usr/libexec/c2000-modem/ultra

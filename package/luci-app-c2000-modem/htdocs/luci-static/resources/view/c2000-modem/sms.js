@@ -520,6 +520,8 @@ return view.extend({
 					return;
 				}
 				if (want === '1' && !confirm('开启短信后，模组会注册 IMS 来收发短信。\n' +
+					'同时会把当前 SIM 卡的 ICCID 绑定到本机（记录到 ROM）：之后识别到同一张卡会自动开启，' +
+					'换卡（ICCID 不一致）会自动关闭；手动关闭则解除绑定。\n' +
 					'部分 SIM 卡开启短信后可能导致无法自动注册 5G 网络，请谨慎开启。\n\n确定开启？')) {
 					chk.checked = false;
 					return;
@@ -553,11 +555,13 @@ return view.extend({
 					chk, '开启短信功能'
 				]),
 				E('div', { 'class': 'cbi-value-description', 'style': 'margin-top:6px' },
-					'开启后模组才会注册 IMS 来收发短信；关闭时不注册 IMS，也不收发短信。' +
+					'开启后模组才会注册 IMS 来收发短信；同时会把当前 SIM 卡的 ICCID 绑定到本机（保存在 ROM）。' +
+					'之后识别到同一张卡会自动开启，换卡（ICCID 不一致）会自动关闭；手动关闭则解除绑定。' +
 					'部分 SIM 卡开启短信后可能导致无法自动注册 5G 网络，请谨慎开启。'),
 				E('div', { 'style': 'margin-top:6px' },
 					'当前状态：' + (en ? '已开启' : '已关闭') + ' · ' + imsTxt +
-					' · 模组 AT 口 ' + (inf.port || '—'))
+					' · 模组 AT 口 ' + (inf.port || '—') +
+					' · 绑定 ICCID：' + (inf.bound_iccid || '未绑定'))
 			]);
 		};
 
@@ -570,7 +574,8 @@ return view.extend({
 				(Number(prev.enabled) !== Number(inf.enabled)) ||
 				(Number(prev.cavims) !== Number(inf.cavims)) ||
 				(Number(prev.ims) !== Number(inf.ims)) ||
-				(prev.port || '') !== (inf.port || '');
+				(prev.port || '') !== (inf.port || '') ||
+				(prev.bound_iccid || '') !== (inf.bound_iccid || '');
 
 			state.info = inf;
 			if (force || changed)

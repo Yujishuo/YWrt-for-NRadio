@@ -12,7 +12,7 @@ smsinfo)
 	echo '{"ok":true,"supported":false,"modem":false,"enabled":0,"msg":"该机型没有 5G 模组短信通道（仅 5G 模组支持短信）"}'
 	exit 0
 	;;
-smslist|smsread|smssend|smsdel|smsswitch)
+smslist|smsread|smssend|smsdel|smsswitch|smssync|smsfwdswitch)
 	echo '{"ok":false,"unsupported":true,"msg":"该机型没有 5G 模组短信通道（仅 5G 模组支持短信）"}'
 	exit 0
 	;;

@@ -7,7 +7,9 @@
 			"path": "c2000-modem/status"
 		},
 		"depends": {
-			"acl": [ "luci-app-c2000-modem" ]
+			"acl": [
+				"luci-app-c2000-modem"
+			]
 		}
 	},
 	"admin/services/c2000-sms": {
@@ -18,7 +20,22 @@
 			"path": "c2000-modem/sms"
 		},
 		"depends": {
-			"acl": [ "luci-app-c2000-modem" ]
+			"acl": [
+				"luci-app-c2000-modem"
+			]
+		}
+	},
+	"admin/services/c2000-smsfwd": {
+		"title": "短信转发",
+		"order": 61,
+		"action": {
+			"type": "view",
+			"path": "c2000-modem/smsfwd"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-c2000-modem"
+			]
 		}
 	}
 }

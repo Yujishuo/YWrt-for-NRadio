@@ -181,6 +181,9 @@ at_ports() {
 sms_boot_apply() {
 	local port en
 
+	if [ -x /usr/sbin/c2000-modem ]; then
+		/usr/sbin/c2000-modem smssync >/dev/null 2>&1
+	fi
 	en=$(uci -q get c2000-modem.sms.enable 2>/dev/null)
 	[ "$en" = "1" ] || return 0
 	port=$(at_ports | head -1)
@@ -259,6 +262,7 @@ modem_reset_boot() {
 auto_watch() {
 	while :; do
 		sleep 60
+		/usr/sbin/c2000-modem smssync >/dev/null 2>&1
 		/usr/sbin/c2000-modem automaybe >/dev/null 2>&1
 	done
 }

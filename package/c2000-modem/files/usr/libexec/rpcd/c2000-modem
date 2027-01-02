@@ -45,6 +45,13 @@ list)
 	json_add_object "smsswitch"
 	json_add_string "enable" "str"
 	json_close_object
+	json_add_object "smsfwdinfo"
+	json_close_object
+	json_add_object "smsfwdswitch"
+	json_add_string "enable" "str"
+	json_close_object
+	json_add_object "smsfwdtest"
+	json_close_object
 	json_dump
 	;;
 call)
@@ -147,6 +154,23 @@ call)
 		json_load "$(cat)"
 		json_get_var enable enable
 		out=$($S smsswitch "$enable" 2>/dev/null)
+		[ -n "$out" ] || out='{"ok":false,"msg":"no response"}'
+		printf '%s\n' "$out"
+		;;
+	smsfwdinfo)
+		out=$(/usr/bin/c2000-smsfwd info 2>/dev/null)
+		[ -n "$out" ] || out='{"ok":false,"msg":"no response"}'
+		printf '%s\n' "$out"
+		;;
+	smsfwdswitch)
+		json_load "$(cat)"
+		json_get_var enable enable
+		out=$($S smsfwdswitch "$enable" 2>/dev/null)
+		[ -n "$out" ] || out='{"ok":false,"msg":"no response"}'
+		printf '%s\n' "$out"
+		;;
+	smsfwdtest)
+		out=$(/usr/bin/c2000-smsfwd test 2>/dev/null)
 		[ -n "$out" ] || out='{"ok":false,"msg":"no response"}'
 		printf '%s\n' "$out"
 		;;
